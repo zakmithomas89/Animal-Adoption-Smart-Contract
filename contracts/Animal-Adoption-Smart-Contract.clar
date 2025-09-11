@@ -206,3 +206,100 @@
     (get shelter-id animal)
   )
 )
+
+
+(define-map medical-records
+  { token-id: uint, record-id: uint }
+  {
+    record-type: (string-ascii 20),
+    date: uint,
+    veterinarian: principal,
+    notes: (string-ascii 200),
+    cost: uint
+  }
+)
+
+(define-map animal-medical-stats
+  { token-id: uint }
+  {
+    record-count: uint,
+    last-checkup: uint,
+    vaccination-status: bool,
+    special-needs: (string-ascii 100)
+  }
+)
+
+(define-map authorized-vets principal bool)
+
+(define-read-only (get-medical-record (token-id uint) (record-id uint))
+  (map-get? medical-records { token-id: token-id, record-id: record-id })
+)
+
+(define-read-only (get-medical-stats (token-id uint))
+  (map-get? animal-medical-stats { token-id: token-id })
+)
+
+(define-read-only (is-authorized-vet (vet principal))
+  (default-to false (map-get? authorized-vets vet))
+)
+
+(define-public (authorize-veterinarian (vet principal))
+  (begin
+    (asserts! (is-eq tx-sender (var-get contract-owner)) (err u403))
+    (ok (map-set authorized-vets vet true))
+  )
+)
+
+(define-public (record-medical-event 
+  (token-id uint)
+  (record-type (string-ascii 20))
+  (notes (string-ascii 200))
+  (cost uint)
+)
+  (let
+    (
+      (animal (unwrap! (map-get? animal-data { token-id: token-id }) (err u404)))
+      (current-stats (default-to 
+        { record-count: u0, last-checkup: u0, vaccination-status: false, special-needs: "" }
+        (map-get? animal-medical-stats { token-id: token-id })
+      ))
+      (new-record-id (+ (get record-count current-stats) u1))
+      (is-vaccination (is-eq record-type "vaccination"))
+    )
+    (asserts! (or (is-authorized-vet tx-sender) (is-shelter-admin tx-sender)) (err u403))
+    (map-set medical-records
+      { token-id: token-id, record-id: new-record-id }
+      {
+        record-type: record-type,
+        date: stacks-block-height,
+        veterinarian: tx-sender,
+        notes: notes,
+        cost: cost
+      }
+    )
+    (map-set animal-medical-stats
+      { token-id: token-id }
+      {
+        record-count: new-record-id,
+        last-checkup: stacks-block-height,
+        vaccination-status: (if is-vaccination true (get vaccination-status current-stats)),
+        special-needs: (get special-needs current-stats)
+      }
+    )
+    (ok new-record-id)
+  )
+)
+
+(define-public (update-special-needs (token-id uint) (needs (string-ascii 100)))
+  (let
+    (
+      (current-stats (unwrap! (map-get? animal-medical-stats { token-id: token-id }) (err u404)))
+    )
+    (asserts! (or (is-authorized-vet tx-sender) (is-shelter-admin tx-sender)) (err u403))
+    (map-set animal-medical-stats
+      { token-id: token-id }
+      (merge current-stats { special-needs: needs })
+    )
+    (ok true)
+  )
+)
