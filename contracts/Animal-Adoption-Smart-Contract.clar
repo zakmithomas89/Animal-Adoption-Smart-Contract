@@ -303,3 +303,85 @@
     (ok true)
   )
 )
+
+
+(define-map animal-sponsorships
+  { token-id: uint }
+  {
+    total-sponsored: uint,
+    sponsor-count: uint,
+    unclaimed-balance: uint
+  }
+)
+
+(define-map sponsor-contributions
+  { sponsor: principal, token-id: uint }
+  {
+    total-contributed: uint,
+    last-contribution: uint,
+    contribution-count: uint
+  }
+)
+
+(define-read-only (get-sponsorship-info (token-id uint))
+  (map-get? animal-sponsorships { token-id: token-id })
+)
+
+(define-read-only (get-sponsor-contribution (sponsor principal) (token-id uint))
+  (map-get? sponsor-contributions { sponsor: sponsor, token-id: token-id })
+)
+
+(define-public (sponsor-animal (token-id uint) (amount uint))
+  (let
+    (
+      (animal (unwrap! (map-get? animal-data { token-id: token-id }) (err u404)))
+      (current-sponsorship (default-to 
+        { total-sponsored: u0, sponsor-count: u0, unclaimed-balance: u0 }
+        (map-get? animal-sponsorships { token-id: token-id })
+      ))
+      (sponsor-history (default-to
+        { total-contributed: u0, last-contribution: u0, contribution-count: u0 }
+        (map-get? sponsor-contributions { sponsor: tx-sender, token-id: token-id })
+      ))
+      (is-new-sponsor (is-eq (get contribution-count sponsor-history) u0))
+    )
+    (asserts! (> amount u0) (err u400))
+    (asserts! (<= amount u100000000) (err u400))
+    (try! (stx-transfer? amount tx-sender (as-contract tx-sender)))
+    (map-set animal-sponsorships
+      { token-id: token-id }
+      {
+        total-sponsored: (+ (get total-sponsored current-sponsorship) amount),
+        sponsor-count: (if is-new-sponsor (+ (get sponsor-count current-sponsorship) u1) (get sponsor-count current-sponsorship)),
+        unclaimed-balance: (+ (get unclaimed-balance current-sponsorship) amount)
+      }
+    )
+    (map-set sponsor-contributions
+      { sponsor: tx-sender, token-id: token-id }
+      {
+        total-contributed: (+ (get total-contributed sponsor-history) amount),
+        last-contribution: stacks-block-height,
+        contribution-count: (+ (get contribution-count sponsor-history) u1)
+      }
+    )
+    (ok amount)
+  )
+)
+
+(define-public (withdraw-sponsorship-funds (token-id uint))
+  (let
+    (
+      (animal (unwrap! (map-get? animal-data { token-id: token-id }) (err u404)))
+      (sponsorship (unwrap! (map-get? animal-sponsorships { token-id: token-id }) (err u404)))
+      (unclaimed (get unclaimed-balance sponsorship))
+    )
+    (asserts! (is-shelter-admin tx-sender) (err u403))
+    (asserts! (> unclaimed u0) (err u400))
+    (try! (as-contract (stx-transfer? unclaimed tx-sender (get adopter animal))))
+    (map-set animal-sponsorships
+      { token-id: token-id }
+      (merge sponsorship { unclaimed-balance: u0 })
+    )
+    (ok unclaimed)
+  )
+)
