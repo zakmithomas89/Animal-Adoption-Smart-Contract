@@ -385,3 +385,75 @@
     (ok unclaimed)
   )
 )
+
+(define-map animal-reviews
+  { token-id: uint, reviewer: principal }
+  {
+    rating: uint,
+    review-text: (string-ascii 200),
+    review-date: uint,
+    verified-adopter: bool
+  }
+)
+
+(define-map shelter-reputation
+  { shelter-id: (string-ascii 20) }
+  {
+    total-rating: uint,
+    review-count: uint,
+    average-score: uint,
+    animals-adopted: uint
+  }
+)
+
+(define-read-only (get-animal-review (token-id uint) (reviewer principal))
+  (map-get? animal-reviews { token-id: token-id, reviewer: reviewer })
+)
+
+(define-read-only (get-shelter-reputation (shelter-id (string-ascii 20)))
+  (map-get? shelter-reputation { shelter-id: shelter-id })
+)
+
+(define-public (submit-review 
+  (token-id uint)
+  (rating uint)
+  (review-text (string-ascii 200))
+)
+  (let
+    (
+      (animal (unwrap! (map-get? animal-data { token-id: token-id }) (err u404)))
+      (current-owner (unwrap! (nft-get-owner? animal-adoption-nft token-id) (err u404)))
+      (adoption-hist (default-to (list) (map-get? adoption-history token-id)))
+      (is-past-adopter (is-some (index-of adoption-hist tx-sender)))
+      (is-current-adopter (is-eq tx-sender current-owner))
+      (shelter-id (get shelter-id animal))
+      (current-rep (default-to 
+        { total-rating: u0, review-count: u0, average-score: u0, animals-adopted: u0 }
+        (map-get? shelter-reputation { shelter-id: shelter-id })
+      ))
+      (new-total (+ (get total-rating current-rep) rating))
+      (new-count (+ (get review-count current-rep) u1))
+    )
+    (asserts! (or is-current-adopter is-past-adopter) (err u403))
+    (asserts! (and (>= rating u1) (<= rating u5)) (err u400))
+    (map-set animal-reviews
+      { token-id: token-id, reviewer: tx-sender }
+      {
+        rating: rating,
+        review-text: review-text,
+        review-date: stacks-block-height,
+        verified-adopter: true
+      }
+    )
+    (map-set shelter-reputation
+      { shelter-id: shelter-id }
+      {
+        total-rating: new-total,
+        review-count: new-count,
+        average-score: (/ new-total new-count),
+        animals-adopted: (get animals-adopted current-rep)
+      }
+    )
+    (ok true)
+  )
+)
